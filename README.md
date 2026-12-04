@@ -114,6 +114,22 @@ Or enable it for all containers via user settings (alongside `agent-home`):
 
 Bootstraps [Bun](https://bun.sh) if it is missing; no Node Feature required. Together Link is early-stage — see [src/together-link](./src/together-link) for the config/binary split and a maintenance guide for when the upstream installer or CLI layout changes.
 
+### `rex`
+
+Installs [Rex](https://www.superlogical.com/rex/docs/) and starts a single-user personal server on the container's loopback interface at `127.0.0.1:7297`. At each start it also runs `rex skill setup --project` so supported agents get Rex's skill and hook in the workspace. VS Code forwards port `7297` to the host, where the Rex app connects over anonymous HTTP without SSH.
+
+```jsonc
+{
+    "image": "mcr.microsoft.com/devcontainers/base:debian",
+    "features": {
+        "ghcr.io/aj-foster/devcontainer-features/rex:1": {}
+    },
+    "forwardPorts": [7297]
+}
+```
+
+Then add `http://localhost:7297` in Rex's **Add Remote Host…**. The `forwardPorts` entry is required and cannot come from a Feature, so Rex is not included in the `defaultFeatures` example above. Anonymous HTTP gives full command execution to anyone who can reach the forwarded port; keep it on localhost. `remoteUser` must be non-root. See [src/rex](./src/rex) for project agent setup, the lifecycle contract, and security details.
+
 ### `paperclip-agent`
 
 Prepares a dev container as a **Paperclip SSH target on the shared `paperclip-net` network**: key-only `sshd` on `2222`, Claude Code and Together Link on the non-interactive SSH `PATH`, a mandatory host `~/.paperclip` fleet config mounted at `/opt/paperclip/shared`, a minimal manifest whose slug is the network alias, and a `--json` doctor. Paperclip reaches the target by alias on `2222`; no host port is published. The Paperclip server itself runs elsewhere; this Feature never installs or calls it.
@@ -183,6 +199,11 @@ Leaves `gpg.ssh.program` unset by default so git uses `ssh-keygen` with the forw
 │   │   ├── entrypoint.sh
 │   │   ├── doctor.sh
 │   │   └── README.md
+│   ├── rex
+│   │   ├── devcontainer-feature.json
+│   │   ├── install.sh
+│   │   ├── start.sh
+│   │   └── README.md
 │   └── together-link
 │       ├── devcontainer-feature.json
 │       ├── install.sh
@@ -205,6 +226,7 @@ Features are versioned via the `version` field in `devcontainer-feature.json` (s
    - `https://github.com/users/aj-foster/packages/container/devcontainer-features%2Fclaude-code/settings`
    - `https://github.com/users/aj-foster/packages/container/devcontainer-features%2Fgit-signing/settings`
    - `https://github.com/users/aj-foster/packages/container/devcontainer-features%2Fpaperclip-agent/settings`
+   - `https://github.com/users/aj-foster/packages/container/devcontainer-features%2Frex/settings`
    - `https://github.com/users/aj-foster/packages/container/devcontainer-features%2Ftogether-link/settings`
 
 Published references:
@@ -214,6 +236,7 @@ ghcr.io/aj-foster/devcontainer-features/agent-home:1
 ghcr.io/aj-foster/devcontainer-features/claude-code:1
 ghcr.io/aj-foster/devcontainer-features/git-signing:1
 ghcr.io/aj-foster/devcontainer-features/paperclip-agent:1
+ghcr.io/aj-foster/devcontainer-features/rex:1
 ghcr.io/aj-foster/devcontainer-features/together-link:1
 ```
 

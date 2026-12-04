@@ -1,0 +1,22 @@
+{
+  "id": "rex",
+  "version": "1.0.0",
+  "name": "Rex (local HTTP + project agent integration)",
+  "description": "Installs Rex, starts a personal server on container loopback port 7297, and configures supported agents in the project at each container start.",
+  "documentationURL": "https://github.com/aj-foster/devcontainer-features/tree/main/src/rex",
+  "keywords": ["rex", "superlogical", "terminal", "agents"],
+  "options": {
+    "channel": {
+      "type": "string",
+      "enum": ["stable", "preview", "snapshot"],
+      "default": "stable",
+      "description": "Rex release channel to install."
+    }
+  },
+  "postStartCommand": "/usr/local/share/rex-devcontainer/start.sh",
+  "installsAfter": [
+    "ghcr.io/devcontainers/features/common-utils",
+    "ghcr.io/aj-foster/devcontainer-features/agent-home",
+    "ghcr.io/aj-foster/devcontainer-features/claude-code"
+  ]
+}

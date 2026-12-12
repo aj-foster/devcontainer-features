@@ -1,0 +1,30 @@
+{
+  "id": "local-ssh-registry",
+  "version": "0.1.0",
+  "name": "Local SSH registry (proxy registration)",
+  "description": "Registers a local-ssh target with a local SSH routing proxy through a host bind-mounted registry.",
+  "documentationURL": "https://github.com/aj-foster/devcontainer-features/tree/main/src/local-ssh-registry",
+  "keywords": [
+    "ssh",
+    "local-ssh",
+    "registry",
+    "proxy"
+  ],
+  "options": {
+    "hostname": {
+      "type": "string",
+      "default": "",
+      "description": "Name used for the registration file and therefore the SSH login name. Empty derives a name from the mounted workspace (git origin, package metadata, directory name, then container hostname). Must match the DNS name the proxy uses, such as the Docker network alias."
+    }
+  },
+  "mounts": [
+    {
+      "type": "bind",
+      "source": "${localEnv:HOME}${localEnv:USERPROFILE}/.sshpiper",
+      "target": "/etc/sshpiper"
+    }
+  ],
+  "dependsOn": {
+    "ghcr.io/aj-foster/devcontainer-features/local-ssh:1": {}
+  }
+}

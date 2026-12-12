@@ -1,0 +1,44 @@
+{
+  "id": "local-ssh",
+  "version": "0.1.0",
+  "name": "Local SSH target (sshd)",
+  "description": "Runs a hardened OpenSSH server in the dev container for the configured non-root user, with optional password and public-key authentication.",
+  "documentationURL": "https://github.com/aj-foster/devcontainer-features/tree/main/src/local-ssh",
+  "keywords": [
+    "ssh",
+    "local-ssh",
+    "sshd",
+    "devcontainer"
+  ],
+  "options": {
+    "username": {
+      "type": "string",
+      "default": "",
+      "description": "Non-root Linux account sshd accepts. Empty uses remoteUser/containerUser (normally vscode)."
+    },
+    "createUser": {
+      "type": "boolean",
+      "default": true,
+      "description": "Create the login account when it does not exist. Disable when a dependent Feature requires an already-provisioned account."
+    },
+    "password": {
+      "type": "string",
+      "default": "",
+      "description": "Password for the login account. Empty disables password authentication; use authorizedKeys or the account's existing authorized_keys instead."
+    },
+    "port": {
+      "type": "string",
+      "default": "2222",
+      "description": "Port sshd listens on inside the container."
+    },
+    "authorizedKeys": {
+      "type": "string",
+      "default": "",
+      "description": "Public keys (authorized_keys format, one per line) allowed to log in as the account. Stored separately from the account's own authorized_keys."
+    }
+  },
+  "entrypoint": "/usr/local/share/local-ssh/entrypoint.sh",
+  "installsAfter": [
+    "ghcr.io/devcontainers/features/common-utils"
+  ]
+}

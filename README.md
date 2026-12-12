@@ -130,6 +130,44 @@ Installs [Rex](https://www.superlogical.com/rex/docs/) and starts a single-user 
 
 Then add `http://localhost:7297` in Rex's **Add Remote Host…**. The `forwardPorts` entry is required and cannot come from a Feature, so Rex is not included in the `defaultFeatures` example above. Anonymous HTTP gives full command execution to anyone who can reach the forwarded port; keep it on localhost. `remoteUser` must be non-root. See [src/rex](./src/rex) for project agent setup, the lifecycle contract, and security details.
 
+### `local-ssh`
+
+Runs a hardened key- or password-authenticated `sshd` in the dev container. The login defaults to the dev container's remote user, so SSH sessions retain workspace ownership. The Feature has no host mounts or external network requirements. Add [`local-ssh-registry`](#local-ssh-registry) when the container should also be registered with a local SSH routing proxy.
+
+```jsonc
+{
+    "image": "mcr.microsoft.com/devcontainers/base:debian",
+    "features": {
+        "ghcr.io/aj-foster/devcontainer-features/local-ssh:0.1": {
+            "authorizedKeys": "ssh-ed25519 AAAA... dev@example"
+        }
+    }
+}
+```
+
+See [src/local-ssh](./src/local-ssh) for options, lifecycle behavior, companion hooks, and security requirements.
+
+### `local-ssh-registry`
+
+Registers a `local-ssh` target with a local SSH routing proxy through a host bind-mounted registry. This Feature owns the registry mount and registration lifecycle; `local-ssh` remains responsible for the SSH server. When `hostname` is unset, it derives a stable name from the mounted workspace (git origin, package metadata, or directory name) so the registration can match a project-named network alias.
+
+```jsonc
+{
+    "image": "mcr.microsoft.com/devcontainers/base:debian",
+    "features": {
+        "ghcr.io/aj-foster/devcontainer-features/local-ssh:0.1": {
+            "authorizedKeys": "ssh-ed25519 AAAA... dev@example"
+        },
+        "ghcr.io/aj-foster/devcontainer-features/local-ssh-registry:0.1": {
+            "hostname": "devbox-a"
+        }
+    },
+    "runArgs": ["--network=local-ssh", "--network-alias=devbox-a"]
+}
+```
+
+Create the host registry and the `local-ssh` Docker network before starting the container. The routing proxy must be configured separately. The required network arguments keep this companion out of the `defaultFeatures` example above. See [src/local-ssh-registry](./src/local-ssh-registry) for registry setup, Compose configuration, and security requirements.
+
 ### `paperclip-agent`
 
 Prepares a dev container as a **Paperclip SSH target on the shared `paperclip-net` network**: key-only `sshd` on `2222`, Claude Code and Together Link on the non-interactive SSH `PATH`, a mandatory host `~/.paperclip` fleet config mounted at `/opt/paperclip/shared`, a minimal manifest whose slug is the network alias, and a `--json` doctor. Paperclip reaches the target by alias on `2222`; no host port is published. The Paperclip server itself runs elsewhere; this Feature never installs or calls it.
@@ -204,6 +242,16 @@ Leaves `gpg.ssh.program` unset by default so git uses `ssh-keygen` with the forw
 │   │   ├── install.sh
 │   │   ├── start.sh
 │   │   └── README.md
+│   ├── local-ssh
+│   │   ├── devcontainer-feature.json
+│   │   ├── install.sh
+│   │   ├── entrypoint.sh
+│   │   └── README.md
+│   ├── local-ssh-registry
+│   │   ├── devcontainer-feature.json
+│   │   ├── install.sh
+│   │   ├── register.sh
+│   │   └── README.md
 │   └── together-link
 │       ├── devcontainer-feature.json
 │       ├── install.sh
@@ -227,6 +275,8 @@ Features are versioned via the `version` field in `devcontainer-feature.json` (s
    - `https://github.com/users/aj-foster/packages/container/devcontainer-features%2Fgit-signing/settings`
    - `https://github.com/users/aj-foster/packages/container/devcontainer-features%2Fpaperclip-agent/settings`
    - `https://github.com/users/aj-foster/packages/container/devcontainer-features%2Frex/settings`
+   - `https://github.com/users/aj-foster/packages/container/devcontainer-features%2Flocal-ssh/settings`
+   - `https://github.com/users/aj-foster/packages/container/devcontainer-features%2Flocal-ssh-registry/settings`
    - `https://github.com/users/aj-foster/packages/container/devcontainer-features%2Ftogether-link/settings`
 
 Published references:
@@ -237,6 +287,8 @@ ghcr.io/aj-foster/devcontainer-features/claude-code:1
 ghcr.io/aj-foster/devcontainer-features/git-signing:1
 ghcr.io/aj-foster/devcontainer-features/paperclip-agent:1
 ghcr.io/aj-foster/devcontainer-features/rex:1
+ghcr.io/aj-foster/devcontainer-features/local-ssh:0.1
+ghcr.io/aj-foster/devcontainer-features/local-ssh-registry:0.1
 ghcr.io/aj-foster/devcontainer-features/together-link:1
 ```
 

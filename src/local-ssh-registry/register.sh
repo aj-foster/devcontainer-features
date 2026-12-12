@@ -1,0 +1,302 @@
+#!/bin/sh
+# local-ssh companion hook: publish or remove this target's routing
+# registration. The base Feature invokes hooks with "up" after sshd starts and
+# "down" when startup fails. Registration failures are diagnostic only.
+set -u
+
+STATUS="${1:-down}"
+LOCAL_SSH_CONFIG="/etc/local-ssh/config"
+HOSTNAME_FILE="/etc/local-ssh-registry/hostname"
+REGISTRY_DIR="/etc/sshpiper/hosts"
+
+log() {
+  printf 'local-ssh-registry: %s\n' "$*" >&2
+}
+
+is_ipv4() {
+  ip_value="$1"
+  case "$ip_value" in
+    *[!0-9.]* | *.*.*.*.*) return 1 ;;
+  esac
+  ip_old_ifs="$IFS"
+  IFS=.
+  # The input is restricted to digits and dots, so globbing cannot expand it.
+  set -- $ip_value
+  IFS="$ip_old_ifs"
+  [ "$#" -eq 4 ] || return 1
+  for ip_octet do
+    case "$ip_octet" in
+      "" | *[!0-9]*) return 1 ;;
+    esac
+    [ "${#ip_octet}" -le 3 ] && [ "$ip_octet" -le 255 ] || return 1
+  done
+  return 0
+}
+
+slugify() {
+  # Docker network aliases are DNS labels, so cap the slug at 63 characters.
+  printf '%s' "$1" | tr '[:upper:]' '[:lower:]' |
+    sed -e 's/[^a-z0-9]\+/-/g' -e 's/^-//' -e 's/-$//' |
+    cut -c1-63 | sed -e 's/-$//'
+}
+
+# Run a read-only git query. An image-based target runs the entrypoint as root
+# while the bind-mounted workspace is owned by the remote user, so git would
+# otherwise refuse with "dubious ownership". Scope safe.directory to the
+# repository being inspected rather than trusting the caller's identity.
+git_read() {
+  _gr_path="$1"
+  shift
+  git -c "safe.directory=${_gr_path}" -C "$_gr_path" "$@"
+}
+
+# Print the repository name for a workspace directory, or fail when the
+# directory carries no repository metadata. The order mirrors paperclip-agent:
+# the git origin of the workspace itself, then its immediate child repositories,
+# then package metadata. The directory basename is deliberately not used here;
+# the caller decides which workspace paths may fall back to it.
+derive_workspace_name() {
+  _dw_workspace="$1"
+
+  if command -v git >/dev/null 2>&1; then
+    if git_read "$_dw_workspace" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+      # The workspace itself is a git work tree (or a subdirectory of one).
+      # Without an origin, fall through to package metadata and the caller's
+      # basename fallback rather than guessing from child repositories.
+      _dw_remote=$(git_read "$_dw_workspace" remote get-url origin 2>/dev/null || true)
+      if [ -n "$_dw_remote" ]; then
+        _dw_name=${_dw_remote##*/}
+        _dw_name=${_dw_name%.git}
+        if [ -n "$_dw_name" ]; then
+          printf '%s\n' "$_dw_name"
+          return 0
+        fi
+      fi
+    else
+      # The workspace is a container for independent repositories. Use its
+      # immediate child repositories: one child uses its origin name (or its
+      # directory name without an origin); multiple children use their sorted
+      # directory names joined with '-'. Nested repositories are not scanned.
+      _dw_count=0
+      _dw_first=""
+      _dw_children=""
+      for _dw_child in "$_dw_workspace"/*; do
+        [ -d "$_dw_child" ] || continue
+        [ -e "${_dw_child}/.git" ] || continue
+        _dw_child_name=$(basename "$_dw_child")
+        [ "$_dw_child_name" = "node_modules" ] && continue
+        _dw_count=$((_dw_count + 1))
+        [ -n "$_dw_first" ] || _dw_first="$_dw_child"
+        _dw_children="${_dw_children}${_dw_children:+
+}${_dw_child_name}"
+      done
+
+      if [ "$_dw_count" -eq 1 ]; then
+        _dw_remote=$(git_read "$_dw_first" remote get-url origin 2>/dev/null || true)
+        _dw_name=""
+        if [ -n "$_dw_remote" ]; then
+          _dw_name=${_dw_remote##*/}
+          _dw_name=${_dw_name%.git}
+        fi
+        [ -n "$_dw_name" ] || _dw_name=$(basename "$_dw_first")
+        printf '%s\n' "$_dw_name"
+        return 0
+      elif [ "$_dw_count" -gt 1 ]; then
+        _dw_name=$(printf '%s\n' "$_dw_children" | sort -u | tr '\n' '-' | sed -e 's/-$//')
+        if [ -n "$_dw_name" ]; then
+          printf '%s\n' "$_dw_name"
+          return 0
+        fi
+      fi
+    fi
+  fi
+
+  if [ -f "${_dw_workspace}/package.json" ]; then
+    _dw_name=$(sed -n 's/.*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${_dw_workspace}/package.json" | head -n 1)
+    if [ -n "$_dw_name" ]; then
+      printf '%s\n' "$_dw_name"
+      return 0
+    fi
+  fi
+
+  if [ -f "${_dw_workspace}/pyproject.toml" ]; then
+    _dw_name=$(awk '
+      /^\[project\]/ { inproject = 1; next }
+      /^\[/ { inproject = 0 }
+      inproject && /^[[:space:]]*name[[:space:]]*=/ {
+        line = $0
+        sub(/^[^=]*=[[:space:]]*/, "", line)
+        sub(/[[:space:]]+#.*$/, "", line)
+        gsub(/^["'"'"']|["'"'"']$/, "", line)
+        print line
+        exit
+      }
+    ' "${_dw_workspace}/pyproject.toml")
+    if [ -n "$_dw_name" ]; then
+      printf '%s\n' "$_dw_name"
+      return 0
+    fi
+  fi
+
+  if [ -f "${_dw_workspace}/Cargo.toml" ]; then
+    _dw_name=$(awk '
+      /^\[package\]/ { inpackage = 1; next }
+      /^\[/ { inpackage = 0 }
+      inpackage && /^[[:space:]]*name[[:space:]]*=/ {
+        line = $0
+        sub(/^[^=]*=[[:space:]]*/, "", line)
+        sub(/[[:space:]]+#.*$/, "", line)
+        gsub(/^["'"'"']|["'"'"']$/, "", line)
+        print line
+        exit
+      }
+    ' "${_dw_workspace}/Cargo.toml")
+    if [ -n "$_dw_name" ]; then
+      printf '%s\n' "$_dw_name"
+      return 0
+    fi
+  fi
+
+  return 1
+}
+
+# Derive the default hostname from the mounted workspace. Candidates are the
+# container working directory when it is a real absolute path other than /,
+# then /workspace, then the single entry under /workspaces (the dev container
+# default mount root). Only a /workspaces child may fall back to its directory
+# name: /workspace is a generic mount point, and an arbitrary image working
+# directory is not necessarily a project, so neither supplies a basename.
+derive_default_hostname() {
+  _dh_name=""
+  _dh_fallback=""
+
+  for _dh_workspace in "${PWD:-}" /workspace; do
+    case "$_dh_workspace" in
+      /?*) ;;
+      *) continue ;;
+    esac
+    [ -d "$_dh_workspace" ] || continue
+    if _dh_name=$(derive_workspace_name "$_dh_workspace"); then
+      printf '%s\n' "$_dh_name"
+      return 0
+    fi
+  done
+
+  _dh_count=0
+  _dh_only=""
+  for _dh_child in /workspaces/*; do
+    [ -d "$_dh_child" ] || continue
+    _dh_count=$((_dh_count + 1))
+    _dh_only="$_dh_child"
+  done
+  if [ "$_dh_count" -eq 1 ]; then
+    if _dh_name=$(derive_workspace_name "$_dh_only"); then
+      printf '%s\n' "$_dh_name"
+      return 0
+    fi
+    _dh_fallback="$_dh_only"
+  fi
+
+  if [ -n "$_dh_fallback" ]; then
+    _dh_name=$(basename "$_dh_fallback" 2>/dev/null || true)
+    [ -n "$_dh_name" ] && printf '%s\n' "$_dh_name"
+  fi
+  return 0
+}
+
+resolve_target_name() {
+  target_name=""
+  if [ -r "$HOSTNAME_FILE" ]; then
+    target_name="$(cat "$HOSTNAME_FILE" 2>/dev/null || true)"
+  fi
+  if [ -z "$target_name" ]; then
+    # No configured name: derive a stable one from the workspace so it can also
+    # serve as the Docker network alias. Fall back to the container hostname.
+    target_name=$(slugify "$(derive_default_hostname)")
+    [ -n "$target_name" ] || target_name=$(slugify "$(hostname 2>/dev/null || true)")
+    [ -n "$target_name" ] || target_name="target"
+    log "hostname option is empty; using '${target_name}'"
+  fi
+  target_name="$(printf '%s' "$target_name" | tr '[:upper:]' '[:lower:]')"
+  case "$target_name" in
+    "" | .* | -* | *. | *- | *..* | *[!a-z0-9._-]*)
+      log "refusing invalid hostname '${target_name}'"
+      return 1
+      ;;
+  esac
+  if is_ipv4 "$target_name"; then
+    log "refusing to register bare IP address '${target_name}'"
+    return 1
+  fi
+  return 0
+}
+
+remove_registration() {
+  resolve_target_name || return 0
+  registration="${REGISTRY_DIR}/${target_name}.json"
+  if [ -e "$registration" ] || [ -L "$registration" ]; then
+    if rm -f "$registration" 2>/dev/null; then
+      log "removed registration for ${target_name} because sshd is not running"
+    else
+      log "could not remove stale registration ${registration}"
+    fi
+  fi
+}
+
+register_target() {
+  resolve_target_name || return 0
+  if [ -z "$LOCAL_SSH_USERNAME" ]; then
+    log "no username configured; skipping registration"
+    return 0
+  fi
+
+  if ! grep -qs ' /etc/sshpiper ' /proc/mounts &&
+    ! grep -qs ' /etc/sshpiper/hosts ' /proc/mounts; then
+    log "/etc/sshpiper is not mounted; the proxy will not see the registration"
+    return 0
+  fi
+
+  if ! mkdir -p "$REGISTRY_DIR" 2>/dev/null; then
+    log "cannot create ${REGISTRY_DIR}; check mount ownership and permissions"
+    return 0
+  fi
+
+  # mktemp creates the file exclusively in the shared directory, preventing a
+  # pre-created symlink from redirecting the registration write.
+  if ! tmp="$(mktemp "${REGISTRY_DIR}/.${target_name}.json.XXXXXX" 2>/dev/null)"; then
+    log "cannot create a temporary registration in ${REGISTRY_DIR}"
+    return 0
+  fi
+  if ! printf '{"username":"%s","port":%s}\n' "$LOCAL_SSH_USERNAME" "$LOCAL_SSH_PORT" >"$tmp" 2>/dev/null ||
+    ! chmod 0644 "$tmp" 2>/dev/null; then
+    rm -f "$tmp" 2>/dev/null || true
+    log "cannot write registration for ${target_name}; check mount ownership and permissions"
+    return 0
+  fi
+  if ! mv -f "$tmp" "${REGISTRY_DIR}/${target_name}.json" 2>/dev/null; then
+    rm -f "$tmp" 2>/dev/null || true
+    log "cannot publish registration for ${target_name}"
+    return 0
+  fi
+
+  if [ "$(id -u)" = "0" ]; then
+    # Match the host mount's ownership so the proxy and host user can manage it.
+    chown --reference=/etc/sshpiper "$REGISTRY_DIR" "${REGISTRY_DIR}/${target_name}.json" 2>/dev/null || true
+  fi
+  log "registered ${target_name} on port ${LOCAL_SSH_PORT}"
+}
+
+LOCAL_SSH_USERNAME=""
+LOCAL_SSH_PORT="2222"
+if [ -r "$LOCAL_SSH_CONFIG" ]; then
+  # The root-owned file is generated from validated local-ssh options.
+  # shellcheck disable=SC1090
+  . "$LOCAL_SSH_CONFIG"
+fi
+
+if [ "$STATUS" = "up" ]; then
+  register_target
+else
+  remove_registration
+fi
+exit 0

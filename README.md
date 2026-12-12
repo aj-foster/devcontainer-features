@@ -267,8 +267,8 @@ Each Feature lives under `src/<id>/` with at least a `devcontainer-feature.json`
 Features are versioned via the `version` field in `devcontainer-feature.json` (semver). Publishing is handled by [`.github/workflows/release.yaml`](.github/workflows/release.yaml), based on [`devcontainers/feature-starter`](https://github.com/devcontainers/feature-starter).
 
 1. Bump `version` in the Feature's `devcontainer-feature.json` when you want a new release.
-2. Merge to `main`.
-3. Run **Release dev container features** from the Actions tab (`workflow_dispatch`).
+2. Merge to `main`. Any push touching `src/**` publishes Features whose version is not already in GHCR.
+3. To manually publish, run **Release Features** from the Actions tab (`workflow_dispatch`).
 4. After the first publish, mark each GHCR package public (Settings → Packages) so it stays within the free tier:
    - `https://github.com/users/aj-foster/packages/container/devcontainer-features%2Fagent-home/settings`
    - `https://github.com/users/aj-foster/packages/container/devcontainer-features%2Fclaude-code/settings`

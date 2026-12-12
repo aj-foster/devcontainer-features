@@ -1,6 +1,14 @@
 name: "Release Features"
 on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
   workflow_dispatch:
+
+concurrency:
+  group: release-features
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -10,6 +18,13 @@ jobs:
       packages: write
     steps:
       - uses: actions/checkout@v7
+
+      - name: "Validate Feature metadata"
+        uses: devcontainers/action@v1
+        with:
+          validate-only: "true"
+          base-path-to-features: "./src"
+          devcontainer-cli-version: "0.92.0"
 
       - name: "Publish Features"
         uses: devcontainers/action@v1

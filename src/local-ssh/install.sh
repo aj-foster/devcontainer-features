@@ -76,15 +76,18 @@ fi
 
 install -d -m 0755 "$CONFIG_DIR"
 # Keep Feature-managed keys separate from an existing account's own key file.
-# root ownership is valid for AuthorizedKeysFile and prevents the login account
-# from changing keys supplied by the image builder.
+# sshd opens AuthorizedKeysFile after dropping to the login account's uid, so
+# the file must be readable by that account; 0600 root-owned fails with
+# "Permission denied" and breaks key authentication. Root ownership still
+# prevents the account from changing keys supplied by the image builder, and
+# public keys are not secret, so 0644 is appropriate.
 if [ -n "$AUTHORIZED_KEYS" ]; then
   printf '%s\n' "$AUTHORIZED_KEYS" >"$AUTHORIZED_KEYS_FILE"
 else
   : >"$AUTHORIZED_KEYS_FILE"
 fi
 chown root:root "$AUTHORIZED_KEYS_FILE"
-chmod 0600 "$AUTHORIZED_KEYS_FILE"
+chmod 0644 "$AUTHORIZED_KEYS_FILE"
 
 if [ "$password_auth" = "no" ] && [ -z "$AUTHORIZED_KEYS" ]; then
   log "warning: no password or authorizedKeys configured; only pre-existing user keys can authenticate"

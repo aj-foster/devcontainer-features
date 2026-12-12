@@ -46,7 +46,7 @@ Prefer key authentication. A password in `devcontainer.json` is visible to every
 
 sshd listens on `0.0.0.0:<port>` and allows only the configured non-root account. Password authentication is enabled only when `password` is non-empty. TCP forwarding is enabled; X11 forwarding and user-supplied environment files are disabled.
 
-Feature-managed public keys live in `/etc/local-ssh/authorized_keys` (`0600`, root-owned). sshd checks both that file and the account's existing `~/.ssh/authorized_keys`, so enabling the Feature does not overwrite an existing user's keys. Reusing an account with `password` set does replace that account's password.
+Feature-managed public keys live in `/etc/local-ssh/authorized_keys` (`0644`, root-owned). sshd opens that file as the login account, so it must be world-readable; root ownership keeps the account from changing keys supplied by the image builder. sshd checks both that file and the account's existing `~/.ssh/authorized_keys`, so enabling the Feature does not overwrite an existing user's keys. Reusing an account with `password` set does replace that account's password.
 
 ## Companion hooks
 

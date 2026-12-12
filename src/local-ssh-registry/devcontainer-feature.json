@@ -25,6 +25,6 @@
     }
   ],
   "dependsOn": {
-    "ghcr.io/aj-foster/devcontainer-features/local-ssh:1": {}
+    "ghcr.io/aj-foster/devcontainer-features/local-ssh:0.1": {}
   }
 }

@@ -38,9 +38,8 @@ sync_upstream_key() {
     return 1
   fi
 
-  # Replace the managed file atomically. The source mount is read-only and the
-  # destination is root-owned, so neither the login user nor another target can
-  # alter which upstream key this container trusts.
+  # Replace the managed file atomically. Only the public key is mounted; the
+  # root-owned destination prevents the login user from changing trusted keys.
   if ! as_root sh -c '
     set -eu
     source_file=$1

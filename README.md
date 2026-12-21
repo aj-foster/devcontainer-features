@@ -149,7 +149,7 @@ See [src/local-ssh](./src/local-ssh) for options, lifecycle behavior, companion 
 
 ### `local-ssh-registry`
 
-Registers a `local-ssh` target with a local SSH routing proxy through a host bind-mounted registry. This Feature also mounts only the proxy's upstream public key read-only and synchronizes a dedicated target `AuthorizedKeysFile`, so no manual key-copy step or build-time public key is required. `local-ssh` remains responsible for the SSH server. When `hostname` is unset, it prefers the `name` from a unique registry-enabled devcontainer definition in the mounted workspace, then derives a stable name from repository or package metadata so the registration can match a project-named network alias.
+Registers a `local-ssh` target with a local SSH routing proxy through a host bind-mounted registry. This Feature also mounts only the proxy's upstream public key and synchronizes a dedicated target `AuthorizedKeysFile`, so no manual key-copy step or build-time public key is required. `local-ssh` remains responsible for the SSH server. When `hostname` is unset, it prefers the `name` from a unique registry-enabled devcontainer definition in the mounted workspace, then derives a stable name from repository or package metadata so the registration can match a project-named network alias.
 
 ```jsonc
 {

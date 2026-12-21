@@ -69,7 +69,7 @@ Derived names are stable, so two live containers from the same project produce t
 
 ## Proxy key trust
 
-The Feature read-only mounts `~/.local-ssh-proxy/upstream_ed25519.pub` at `/etc/local-ssh-registry/upstream_ed25519.pub`. At install time it adds `/etc/local-ssh-registry/authorized_keys` to the dedicated sshd configuration's `AuthorizedKeysFile`. At every container start, before registration, the hook validates the mounted public key and atomically replaces that managed file. It preserves both the Feature-managed `/etc/local-ssh/authorized_keys` and the user's `~/.ssh/authorized_keys`.
+The Feature mounts `~/.local-ssh-proxy/upstream_ed25519.pub` at `/etc/local-ssh-registry/upstream_ed25519.pub`. The host installer sets the source file to mode `0444`; the Feature schema cannot enforce a read-only bind mount, so this protection relies on the target's non-root user and trusted-container boundary. At install time the Feature adds `/etc/local-ssh-registry/authorized_keys` to the dedicated sshd configuration's `AuthorizedKeysFile`. At every container start, before registration, the hook validates the mounted public key and atomically replaces that managed file. It preserves both the Feature-managed `/etc/local-ssh/authorized_keys` and the user's `~/.ssh/authorized_keys`.
 
 Only the public key crosses into the target. Replacing the managed file rather than appending to a user's key file removes an old proxy key after rotation. Restart the target after rotating the host proxy keypair. If the mounted key is missing, invalid, or cannot be installed with root/passwordless `sudo`, the hook skips registration and removes a stale registration instead of advertising a broken public-key target.
 
@@ -91,10 +91,10 @@ If the container has a custom hostname and its cgroup metadata does not expose a
 ## Requirements and security
 
 - Requires [`local-ssh`](../local-ssh), declared through `dependsOn`. If your devcontainer CLI ignores `dependsOn`, add both Features explicitly and rebuild.
-- The host registry directory and proxy upstream public key must exist before the container starts. Run the proxy project's `install.sh`; the registry mount uses `${localEnv:HOME}${localEnv:USERPROFILE}/.local-ssh`, and the read-only public-key mount uses `${localEnv:HOME}${localEnv:USERPROFILE}/.local-ssh-proxy/upstream_ed25519.pub`.
+- The host registry directory and proxy upstream public key must exist before the container starts. Run the proxy project's `install.sh`; the registry mount uses `${localEnv:HOME}${localEnv:USERPROFILE}/.local-ssh`, and the public-key mount uses `${localEnv:HOME}${localEnv:USERPROFILE}/.local-ssh-proxy/upstream_ed25519.pub`.
 - The container entrypoint user needs write access to the mounted registry directory and root or passwordless `sudo` to replace the managed authorized-keys file. When the hook runs as root, it changes registration ownership to match the mount.
 - The proxy and target must share a user-defined Docker network. The host watcher starts the proxy and reconciles this attachment from the registration's `container_id`; explicit `runArgs` remain an alternative.
-- The shared registry is read-write, but the upstream public-key mount is read-only. Every target with the registry mount can replace another target's registration, so use it only with trusted containers. When the host watcher is running, a registration writer can also request attachment of a container whose ID it knows to the watcher's network.
+- The shared registry is read-write. The upstream source file is mode `0444`, but the Feature schema cannot make its bind mount read-only; target containers therefore remain part of the trusted boundary. Every target with the registry mount can replace another target's registration. When the host watcher is running, a registration writer can also request attachment of a container whose ID it knows to the watcher's network.
 - Do not publish the target's SSH port to an untrusted network. The example exposes only the separately configured proxy.
 
 ## Routing backend

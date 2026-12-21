@@ -149,15 +149,13 @@ See [src/local-ssh](./src/local-ssh) for options, lifecycle behavior, companion 
 
 ### `local-ssh-registry`
 
-Registers a `local-ssh` target with a local SSH routing proxy through a host bind-mounted registry. This Feature owns the registry mount and registration lifecycle; `local-ssh` remains responsible for the SSH server. When `hostname` is unset, it prefers the `name` from a unique registry-enabled devcontainer definition in the mounted workspace, then derives a stable name from repository or package metadata so the registration can match a project-named network alias.
+Registers a `local-ssh` target with a local SSH routing proxy through a host bind-mounted registry. This Feature also mounts only the proxy's upstream public key read-only and synchronizes a dedicated target `AuthorizedKeysFile`, so no manual key-copy step or build-time public key is required. `local-ssh` remains responsible for the SSH server. When `hostname` is unset, it prefers the `name` from a unique registry-enabled devcontainer definition in the mounted workspace, then derives a stable name from repository or package metadata so the registration can match a project-named network alias.
 
 ```jsonc
 {
     "image": "mcr.microsoft.com/devcontainers/base:debian",
     "features": {
-        "ghcr.io/aj-foster/devcontainer-features/local-ssh:0.1": {
-            "authorizedKeys": "ssh-ed25519 AAAA... dev@example"
-        },
+        "ghcr.io/aj-foster/devcontainer-features/local-ssh:0.1": {},
         "ghcr.io/aj-foster/devcontainer-features/local-ssh-registry:0.1": {
             "hostname": "devbox-a"
         }
@@ -166,7 +164,7 @@ Registers a `local-ssh` target with a local SSH routing proxy through a host bin
 }
 ```
 
-Create the host registry and the `local-ssh` Docker network before starting the container. The routing proxy must be configured separately. The required network arguments keep this companion out of the `defaultFeatures` example above. See [src/local-ssh-registry](./src/local-ssh-registry) for registry setup, Compose configuration, and security requirements.
+Run `devcontainer-ssh/install.sh` once on the host to create the registry, network, and proxy keypair, then run `devcontainer-ssh/network-watcher.sh` to start the proxy and reconcile target network attachments. With the watcher, the `runArgs` above can be omitted. Add your client public key to the proxy allowlist as described in the proxy project's README. See [src/local-ssh-registry](./src/local-ssh-registry) for the complete setup and security requirements.
 
 ### `paperclip-agent`
 

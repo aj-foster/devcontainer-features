@@ -7,11 +7,58 @@ set -u
 STATUS="${1:-down}"
 LOCAL_SSH_CONFIG="/etc/local-ssh/config"
 HOSTNAME_FILE="/etc/local-ssh-registry/hostname"
+PROXY_PUBLIC_KEY_FILE="/etc/local-ssh-registry/upstream_ed25519.pub"
+AUTHORIZED_KEYS_FILE="/etc/local-ssh-registry/authorized_keys"
 REGISTRY_DIR="/etc/sshpiper/hosts"
 CGROUP_FILE="/proc/self/cgroup"
 
 log() {
   printf 'local-ssh-registry: %s\n' "$*" >&2
+}
+
+as_root() {
+  if [ "$(id -u)" = "0" ]; then
+    "$@"
+  elif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+    sudo -n "$@"
+  else
+    return 127
+  fi
+}
+
+sync_upstream_key() {
+  if [ ! -r "$PROXY_PUBLIC_KEY_FILE" ]; then
+    log "cannot read proxy public key ${PROXY_PUBLIC_KEY_FILE}; run the host install.sh and recreate the container"
+    return 1
+  fi
+
+  key_count=$(awk '$1 != "" && $1 !~ /^#/ { count++ } END { print count + 0 }' "$PROXY_PUBLIC_KEY_FILE")
+  if [ "$key_count" -ne 1 ] || ! ssh-keygen -lf "$PROXY_PUBLIC_KEY_FILE" >/dev/null 2>&1; then
+    log "proxy public key ${PROXY_PUBLIC_KEY_FILE} must contain exactly one valid OpenSSH public key"
+    return 1
+  fi
+
+  # Replace the managed file atomically. The source mount is read-only and the
+  # destination is root-owned, so neither the login user nor another target can
+  # alter which upstream key this container trusts.
+  if ! as_root sh -c '
+    set -eu
+    source_file=$1
+    destination=$2
+    destination_dir=${destination%/*}
+    tmp=$(mktemp "${destination_dir}/.authorized_keys.XXXXXX")
+    trap '\''rm -f "$tmp"'\'' 0 HUP INT TERM
+    cat "$source_file" >"$tmp"
+    chown root:root "$tmp"
+    chmod 0644 "$tmp"
+    mv -f "$tmp" "$destination"
+    trap - 0 HUP INT TERM
+  ' sh "$PROXY_PUBLIC_KEY_FILE" "$AUTHORIZED_KEYS_FILE"; then
+    log "could not install the proxy upstream key; root or passwordless sudo is required"
+    return 1
+  fi
+
+  log "synchronized the proxy upstream public key"
 }
 
 is_ipv4() {
@@ -36,9 +83,16 @@ is_ipv4() {
 
 slugify() {
   # Docker network aliases are DNS labels, so cap the slug at 63 characters.
-  printf '%s' "$1" | tr '[:upper:]' '[:lower:]' |
+  _slug=$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]' |
     sed -e 's/[^a-z0-9]\+/-/g' -e 's/^-//' -e 's/-$//' |
-    cut -c1-63 | sed -e 's/-$//'
+    cut -c1-63 | sed -e 's/-$//')
+  # Match the proxy and watcher: avoid reserved and numeric-only targets.
+  if [ "$_slug" = "localhost" ]; then
+    _slug="target-localhost"
+  elif [ -n "$_slug" ] && ! printf '%s' "$_slug" | grep -q '[a-z]'; then
+    _slug=$(printf '%s' "target-${_slug}" | cut -c1-63)
+  fi
+  printf '%s\n' "$_slug"
 }
 
 # Run a read-only git query. An image-based target runs the entrypoint as root
@@ -268,13 +322,21 @@ resolve_target_name() {
   fi
   target_name="$(printf '%s' "$target_name" | tr '[:upper:]' '[:lower:]')"
   case "$target_name" in
-    "" | .* | -* | *. | *- | *..* | *[!a-z0-9._-]*)
+    "" | localhost | [!a-z0-9]* | *[!a-z0-9._-]* | *..* | *. | *- | *_)
       log "refusing invalid hostname '${target_name}'"
       return 1
       ;;
   esac
+  if [ "${#target_name}" -gt 253 ]; then
+    log "refusing invalid hostname '${target_name}': at most 253 characters allowed"
+    return 1
+  fi
   if is_ipv4 "$target_name"; then
     log "refusing to register bare IP address '${target_name}'"
+    return 1
+  fi
+  if ! printf '%s' "$target_name" | grep -q '[a-z]'; then
+    log "refusing invalid hostname '${target_name}': at least one letter required"
     return 1
   fi
   return 0
@@ -320,6 +382,11 @@ register_target() {
   resolve_target_name || return 0
   if [ -z "$LOCAL_SSH_USERNAME" ]; then
     log "no username configured; skipping registration"
+    return 0
+  fi
+  if ! sync_upstream_key; then
+    log "proxy authentication is not ready; removing any stale registration"
+    remove_registration
     return 0
   fi
 

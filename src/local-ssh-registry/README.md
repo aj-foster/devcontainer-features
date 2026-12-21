@@ -1,17 +1,20 @@
 # Local SSH Registry
 
-Companion Feature for [`local-ssh`](../local-ssh). It bind-mounts a host registry and registers the container as a routable SSH target for a local hostname-routing proxy.
+Companion Feature for [`local-ssh`](../local-ssh). It bind-mounts the host registry and the proxy's upstream **public** key, registers the container as a routable SSH target, and configures trust for the proxy. The proxy's private key and client allowlist are never mounted into targets.
 
-The SSH server remains owned by `local-ssh`; this Feature only adds registration. It installs a companion hook that writes the registration after sshd starts and removes it when sshd startup fails.
+The SSH server remains owned by `local-ssh`; this Feature adds proxy key trust and registration. Its companion hook synchronizes the upstream public key before writing the registration after sshd starts, and removes the registration when sshd startup or key synchronization fails.
 
 ## Usage
 
-Create the host registry and a user-defined network before starting the container:
+Run the `devcontainer-ssh` host setup once, then start its proxy and network watcher:
 
 ```bash
-mkdir -p ~/.local-ssh/hosts
-docker network create local-ssh
+cd /path/to/devcontainer-ssh
+./install.sh
+./network-watcher.sh
 ```
+
+`install.sh` creates `~/.local-ssh/hosts`, the `local-ssh` network, and the proxy keypair. It also refreshes `upstream_ed25519.pub` from the private key so enrollment cannot use a stale public key. Add your client public key to `~/.local-ssh-proxy/authorized_keys` as described by that project.
 
 Configure the target with a hostname that matches its network alias:
 
@@ -19,9 +22,7 @@ Configure the target with a hostname that matches its network alias:
 {
   "image": "mcr.microsoft.com/devcontainers/base:debian",
   "features": {
-    "ghcr.io/aj-foster/devcontainer-features/local-ssh:1": {
-      "authorizedKeys": "ssh-ed25519 AAAA... dev@example"
-    },
+    "ghcr.io/aj-foster/devcontainer-features/local-ssh:1": {},
     "ghcr.io/aj-foster/devcontainer-features/local-ssh-registry:1": {
       "hostname": "devbox-a"
     }
@@ -46,6 +47,8 @@ The companion depends on `local-ssh`, but list `local-ssh` explicitly when you n
 | --- | --- | --- |
 | `hostname` | `""` | Registration filename and SSH routing name. Empty prefers the devcontainer definition's `name`, then derives one from the mounted workspace at start. |
 
+Explicit hostnames must begin and end with a letter or digit, contain at least one letter, and use only lowercase letters, digits, dots, hyphens, and underscores. `localhost`, numeric-only names, bare IP addresses, leading underscores, and trailing hyphens or underscores are rejected consistently by the Feature, watcher, and router.
+
 The registered username and port come from `/etc/local-ssh/config`, which `local-ssh` writes from its validated options.
 
 ## Default hostname
@@ -60,9 +63,15 @@ When `hostname` is empty, the hook derives the name at container start. The work
 6. The workspace directory name, for a `/workspaces` child only.
 7. The runtime container hostname.
 
-The result is lowercased and reduced to a DNS label: characters outside `a-z0-9` become `-`, leading and trailing `-` are removed, and the name is capped at 63 characters. The hook logs the name it registers, so the first start shows the value to use as the network alias.
+The result is lowercased and reduced to a DNS label: characters outside `a-z0-9` become `-`, leading and trailing `-` are removed, and the name is capped at 63 characters. A numeric-only derived name is prefixed with `target-`, and derived `localhost` becomes `target-localhost`, so it satisfies the proxy and watcher rules. The hook logs the name it registers, so the first start shows the value to use as the network alias.
 
 Derived names are stable, so two live containers from the same project produce the same registration file and the last one started wins. Set `hostname` explicitly for parallel checkouts of one repository.
+
+## Proxy key trust
+
+The Feature read-only mounts `~/.local-ssh-proxy/upstream_ed25519.pub` at `/etc/local-ssh-registry/upstream_ed25519.pub`. At install time it adds `/etc/local-ssh-registry/authorized_keys` to the dedicated sshd configuration's `AuthorizedKeysFile`. At every container start, before registration, the hook validates the mounted public key and atomically replaces that managed file. It preserves both the Feature-managed `/etc/local-ssh/authorized_keys` and the user's `~/.ssh/authorized_keys`.
+
+Only the public key crosses into the target. Replacing the managed file rather than appending to a user's key file removes an old proxy key after rotation. Restart the target after rotating the host proxy keypair. If the mounted key is missing, invalid, or cannot be installed with root/passwordless `sudo`, the hook skips registration and removes a stale registration instead of advertising a broken public-key target.
 
 ## Registration
 
@@ -82,10 +91,10 @@ If the container has a custom hostname and its cgroup metadata does not expose a
 ## Requirements and security
 
 - Requires [`local-ssh`](../local-ssh), declared through `dependsOn`. If your devcontainer CLI ignores `dependsOn`, add both Features explicitly and rebuild.
-- The host registry directory must exist before the container starts. The bind source is `${localEnv:HOME}${localEnv:USERPROFILE}/.local-ssh`.
-- The container entrypoint user needs write access to the mounted registry directory. When the hook runs as root, it changes registration ownership to match the mount.
-- The proxy and target must share a user-defined Docker network. `local-ssh` listens on all container interfaces, so every container on that network can attempt authentication.
-- The shared registry is read-write. Every target with the mount can replace another target's registration, so use it only with trusted containers. When the host watcher is running, a registration writer can also request attachment of a container whose ID it knows to the watcher's network.
+- The host registry directory and proxy upstream public key must exist before the container starts. Run the proxy project's `install.sh`; the registry mount uses `${localEnv:HOME}${localEnv:USERPROFILE}/.local-ssh`, and the read-only public-key mount uses `${localEnv:HOME}${localEnv:USERPROFILE}/.local-ssh-proxy/upstream_ed25519.pub`.
+- The container entrypoint user needs write access to the mounted registry directory and root or passwordless `sudo` to replace the managed authorized-keys file. When the hook runs as root, it changes registration ownership to match the mount.
+- The proxy and target must share a user-defined Docker network. The host watcher starts the proxy and reconciles this attachment from the registration's `container_id`; explicit `runArgs` remain an alternative.
+- The shared registry is read-write, but the upstream public-key mount is read-only. Every target with the registry mount can replace another target's registration, so use it only with trusted containers. When the host watcher is running, a registration writer can also request attachment of a container whose ID it knows to the watcher's network.
 - Do not publish the target's SSH port to an untrusted network. The example exposes only the separately configured proxy.
 
 ## Routing backend
@@ -98,6 +107,9 @@ The repository has no automated Feature test harness. On a Docker host with the 
 
 ```bash
 cat /etc/local-ssh/config
+ssh-keygen -lf /etc/local-ssh-registry/upstream_ed25519.pub
+ssh-keygen -lf /etc/local-ssh-registry/authorized_keys
+/usr/sbin/sshd -T -f /etc/ssh/sshd_config.local-ssh | grep authorizedkeysfile
 cat /etc/sshpiper/hosts/devbox-a.json
 ```
 

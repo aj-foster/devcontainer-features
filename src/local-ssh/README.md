@@ -52,7 +52,7 @@ Feature-managed public keys live in `/etc/local-ssh/authorized_keys` (`0644`, ro
 
 Executable `*.sh` files installed in `/usr/local/share/local-ssh/hooks.d` run after sshd startup succeeds with the argument `up`, or after startup fails with `down`. Hooks run as the container entrypoint user, are executed in filename order, and are best-effort: a failure is logged without stopping the container command.
 
-The [`local-ssh-registry`](../local-ssh-registry) companion uses this contract to publish and remove proxy registrations. The resolved account and port are available in `/etc/local-ssh/config`.
+The [`local-ssh-registry`](../local-ssh-registry) companion uses this contract to synchronize the proxy's upstream public key and publish or remove proxy registrations. It adds its own managed key file to `AuthorizedKeysFile`; the base Feature's key file remains unchanged. The resolved account and port are available in `/etc/local-ssh/config`.
 
 ## Dependency contract
 

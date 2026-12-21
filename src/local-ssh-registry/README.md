@@ -44,7 +44,7 @@ The companion depends on `local-ssh`, but list `local-ssh` explicitly when you n
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `hostname` | `""` | Registration filename and SSH routing name. Empty derives one from the mounted workspace at start. |
+| `hostname` | `""` | Registration filename and SSH routing name. Empty prefers the devcontainer definition's `name`, then derives one from the mounted workspace at start. |
 
 The registered username and port come from `/etc/local-ssh/config`, which `local-ssh` writes from its validated options.
 
@@ -52,11 +52,13 @@ The registered username and port come from `/etc/local-ssh/config`, which `local
 
 When `hostname` is empty, the hook derives the name at container start. The workspace is the container working directory when it is an absolute path other than `/`, then `/workspace`, then the single entry under `/workspaces` (the dev container default mount root). For that workspace, the first available source wins:
 
-1. The `origin` URL basename when the workspace is a git work tree.
-2. For a workspace that only contains repositories: a single child's `origin` name or directory name; multiple children's sorted directory names joined with `-`.
-3. The `name` field from `package.json`, `pyproject.toml` (`[project]`), or `Cargo.toml` (`[package]`).
-4. The workspace directory name, for a `/workspaces` child only.
-5. The runtime container hostname.
+1. The top-level `name` in `.devcontainer/devcontainer.json` or `.devcontainer.json` when exactly one applicable definition enables this Feature.
+2. For a workspace containing independent repositories, the `name` from an immediate child's devcontainer definition when exactly one child definition enables this Feature.
+3. The `origin` URL basename when the workspace is a git work tree.
+4. For a workspace that only contains repositories: a single child's `origin` name or directory name; multiple children's sorted directory names joined with `-`.
+5. The `name` field from `package.json`, `pyproject.toml` (`[project]`), or `Cargo.toml` (`[package]`).
+6. The workspace directory name, for a `/workspaces` child only.
+7. The runtime container hostname.
 
 The result is lowercased and reduced to a DNS label: characters outside `a-z0-9` become `-`, leading and trailing `-` are removed, and the name is capped at 63 characters. The hook logs the name it registers, so the first start shows the value to use as the network alias.
 

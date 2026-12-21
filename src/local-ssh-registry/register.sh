@@ -51,13 +51,45 @@ git_read() {
   git -c "safe.directory=${_gr_path}" -C "$_gr_path" "$@"
 }
 
+# Read the display name from a single devcontainer definition that enables this
+# Feature. Multiple matching definitions are ambiguous: the runtime metadata does
+# not identify which file produced this container, so the caller must fall back.
+# The conservative parser accepts JSONC layout without requiring jq or Node.
+unique_devcontainer_name() {
+  _udn_count=0
+  _udn_config=""
+  for _udn_candidate do
+    [ -f "$_udn_candidate" ] || continue
+    grep -q 'local-ssh-registry' "$_udn_candidate" 2>/dev/null || continue
+    _udn_count=$((_udn_count + 1))
+    _udn_config="$_udn_candidate"
+  done
+  [ "$_udn_count" -eq 1 ] || return 1
+
+  _udn_name=$(sed -n \
+    -e 's/^[[:space:]]*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+    -e 's/^{[[:space:]]*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+    "$_udn_config" | head -n 1)
+  [ -n "$_udn_name" ] || return 1
+  printf '%s\n' "$_udn_name"
+}
+
 # Print the repository name for a workspace directory, or fail when the
-# directory carries no repository metadata. The order mirrors paperclip-agent:
-# the git origin of the workspace itself, then its immediate child repositories,
-# then package metadata. The directory basename is deliberately not used here;
-# the caller decides which workspace paths may fall back to it.
+# directory carries no usable metadata. A devcontainer.json name is preferred
+# when exactly one applicable definition can be identified. Subsequent sources
+# mirror paperclip-agent: the git origin of the workspace itself, then its
+# immediate child repositories, then package metadata. The directory basename
+# is deliberately not used here; the caller decides which workspace paths may
+# fall back to it.
 derive_workspace_name() {
   _dw_workspace="$1"
+
+  if _dw_name=$(unique_devcontainer_name \
+    "${_dw_workspace}/.devcontainer/devcontainer.json" \
+    "${_dw_workspace}/.devcontainer.json"); then
+    printf '%s\n' "$_dw_name"
+    return 0
+  fi
 
   if command -v git >/dev/null 2>&1; then
     if git_read "$_dw_workspace" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -74,10 +106,25 @@ derive_workspace_name() {
         fi
       fi
     else
-      # The workspace is a container for independent repositories. Use its
-      # immediate child repositories: one child uses its origin name (or its
-      # directory name without an origin); multiple children use their sorted
-      # directory names joined with '-'. Nested repositories are not scanned.
+      # A workspace can contain independent repositories, each with its own
+      # devcontainer definition. If exactly one enables this Feature, its name
+      # identifies this target; otherwise retain the combined-repository name.
+      set --
+      for _dw_child in "$_dw_workspace"/*; do
+        [ -d "$_dw_child" ] || continue
+        for _dw_config in "${_dw_child}/.devcontainer/devcontainer.json" "${_dw_child}/.devcontainer.json"; do
+          [ -f "$_dw_config" ] && set -- "$@" "$_dw_config"
+        done
+      done
+      if _dw_name=$(unique_devcontainer_name "$@"); then
+        printf '%s\n' "$_dw_name"
+        return 0
+      fi
+
+      # Use the immediate child repositories: one child uses its origin name
+      # (or its directory name without an origin); multiple children use their
+      # sorted directory names joined with '-'. Nested repositories are not
+      # scanned.
       _dw_count=0
       _dw_first=""
       _dw_children=""
@@ -211,8 +258,9 @@ resolve_target_name() {
     target_name="$(cat "$HOSTNAME_FILE" 2>/dev/null || true)"
   fi
   if [ -z "$target_name" ]; then
-    # No configured name: derive a stable one from the workspace so it can also
-    # serve as the Docker network alias. Fall back to the container hostname.
+    # No configured name: prefer the devcontainer definition's display name,
+    # then derive a stable one from the workspace. Fall back to the container
+    # hostname when metadata is missing or ambiguous.
     target_name=$(slugify "$(derive_default_hostname)")
     [ -n "$target_name" ] || target_name=$(slugify "$(hostname 2>/dev/null || true)")
     [ -n "$target_name" ] || target_name="target"

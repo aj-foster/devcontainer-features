@@ -149,7 +149,7 @@ See [src/local-ssh](./src/local-ssh) for options, lifecycle behavior, companion 
 
 ### `local-ssh-registry`
 
-Registers a `local-ssh` target with a local SSH routing proxy through a host bind-mounted registry. This Feature owns the registry mount and registration lifecycle; `local-ssh` remains responsible for the SSH server. When `hostname` is unset, it derives a stable name from the mounted workspace (git origin, package metadata, or directory name) so the registration can match a project-named network alias.
+Registers a `local-ssh` target with a local SSH routing proxy through a host bind-mounted registry. This Feature owns the registry mount and registration lifecycle; `local-ssh` remains responsible for the SSH server. When `hostname` is unset, it prefers the `name` from a unique registry-enabled devcontainer definition in the mounted workspace, then derives a stable name from repository or package metadata so the registration can match a project-named network alias.
 
 ```jsonc
 {

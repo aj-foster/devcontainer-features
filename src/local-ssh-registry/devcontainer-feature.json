@@ -1,6 +1,6 @@
 {
   "id": "local-ssh-registry",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "name": "Local SSH registry (proxy registration)",
   "description": "Registers a local-ssh target with a local SSH routing proxy through a host bind-mounted registry.",
   "documentationURL": "https://github.com/aj-foster/devcontainer-features/tree/main/src/local-ssh-registry",
@@ -20,7 +20,7 @@
   "mounts": [
     {
       "type": "bind",
-      "source": "${localEnv:HOME}${localEnv:USERPROFILE}/.sshpiper",
+      "source": "${localEnv:HOME}${localEnv:USERPROFILE}/.local-ssh",
       "target": "/etc/sshpiper"
     }
   ],

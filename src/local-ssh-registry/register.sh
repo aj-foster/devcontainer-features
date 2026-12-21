@@ -8,6 +8,7 @@ STATUS="${1:-down}"
 LOCAL_SSH_CONFIG="/etc/local-ssh/config"
 HOSTNAME_FILE="/etc/local-ssh-registry/hostname"
 REGISTRY_DIR="/etc/sshpiper/hosts"
+CGROUP_FILE="/proc/self/cgroup"
 
 log() {
   printf 'local-ssh-registry: %s\n' "$*" >&2
@@ -243,6 +244,30 @@ remove_registration() {
   fi
 }
 
+# Resolve an ID the host watcher can pass to docker inspect. A full ID is
+# available in cgroup paths on some engines. Docker's default container
+# hostname is its short ID, which covers cgroup v2 without requiring the
+# Docker socket. A custom hostname may provide no usable ID.
+detect_container_id() {
+  _dci_id=""
+  if [ -r "$CGROUP_FILE" ]; then
+    _dci_id=$(sed -n 's/.*\([0-9a-fA-F]\{64\}\).*/\1/p' "$CGROUP_FILE" 2>/dev/null | head -n 1)
+  fi
+  if [ -z "$_dci_id" ]; then
+    _dci_id=$(hostname 2>/dev/null || true)
+  fi
+  _dci_id=$(printf '%s' "$_dci_id" | tr '[:upper:]' '[:lower:]')
+  case "$_dci_id" in
+    "" | *[!0-9a-f]*) _dci_id="" ;;
+    *)
+      if [ "${#_dci_id}" -lt 12 ] || [ "${#_dci_id}" -gt 64 ]; then
+        _dci_id=""
+      fi
+      ;;
+  esac
+  container_id="$_dci_id"
+}
+
 register_target() {
   resolve_target_name || return 0
   if [ -z "$LOCAL_SSH_USERNAME" ]; then
@@ -261,13 +286,24 @@ register_target() {
     return 0
   fi
 
+  detect_container_id
+  if [ -z "$container_id" ]; then
+    log "could not determine the Docker container ID; omitting container_id for host network automation"
+  fi
+
   # mktemp creates the file exclusively in the shared directory, preventing a
   # pre-created symlink from redirecting the registration write.
   if ! tmp="$(mktemp "${REGISTRY_DIR}/.${target_name}.json.XXXXXX" 2>/dev/null)"; then
     log "cannot create a temporary registration in ${REGISTRY_DIR}"
     return 0
   fi
-  if ! printf '{"username":"%s","port":%s}\n' "$LOCAL_SSH_USERNAME" "$LOCAL_SSH_PORT" >"$tmp" 2>/dev/null ||
+  if [ -n "$container_id" ]; then
+    registration_json=$(printf '{"username":"%s","port":%s,"container_id":"%s"}' \
+      "$LOCAL_SSH_USERNAME" "$LOCAL_SSH_PORT" "$container_id")
+  else
+    registration_json=$(printf '{"username":"%s","port":%s}' "$LOCAL_SSH_USERNAME" "$LOCAL_SSH_PORT")
+  fi
+  if ! printf '%s\n' "$registration_json" >"$tmp" 2>/dev/null ||
     ! chmod 0644 "$tmp" 2>/dev/null; then
     rm -f "$tmp" 2>/dev/null || true
     log "cannot write registration for ${target_name}; check mount ownership and permissions"

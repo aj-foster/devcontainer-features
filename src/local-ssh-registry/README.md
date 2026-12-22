@@ -37,7 +37,7 @@ If the proxy publishes its SSH listener on host port `2222`, connect with:
 ssh -p 2222 devbox-a@localhost
 ```
 
-`hostname` and `--network-alias` must match: the first names the registration file, and the second is the name Docker DNS resolves from the proxy. When `hostname` is empty, the hook derives a stable name from the mounted workspace (see [Default hostname](#default-hostname)) instead of using the random container hostname. Set the alias to the name the hook logs, or set both explicitly.
+`hostname` and `--network-alias` must match: the first names the registration file, and the second is the name Docker DNS resolves from the proxy. When `hostname` is empty, the hook derives a stable name from the enclosing devcontainer definition or mounted workspace (see [Default hostname](#default-hostname)) instead of using the random container hostname. Set the alias to the name the hook logs, or set both explicitly.
 
 The companion depends on `local-ssh`, but list `local-ssh` explicitly when you need to set its account, port, password, or keys. For Compose, join the same external network and set the alias on the target service. When the host watcher manages attachments, the `runArgs` network and alias flags can be omitted; use `network-watcher.sh --network local-ssh` for this example's network name.
 
@@ -45,7 +45,7 @@ The companion depends on `local-ssh`, but list `local-ssh` explicitly when you n
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `hostname` | `""` | Registration filename and SSH routing name. Empty prefers the devcontainer definition's `name`, then derives one from the mounted workspace at start. |
+| `hostname` | `""` | Registration filename and SSH routing name. Empty prefers the nearest enclosing devcontainer definition's top-level `name`, then derives one from the mounted workspace at start. |
 
 Explicit hostnames must begin and end with a letter or digit, contain at least one letter, and use only lowercase letters, digits, dots, hyphens, and underscores. `localhost`, numeric-only names, bare IP addresses, leading underscores, and trailing hyphens or underscores are rejected consistently by the Feature, watcher, and router.
 
@@ -53,15 +53,15 @@ The registered username and port come from `/etc/local-ssh/config`, which `local
 
 ## Default hostname
 
-When `hostname` is empty, the hook derives the name at container start. The workspace is the container working directory when it is an absolute path other than `/`, then `/workspace`, then the single entry under `/workspaces` (the dev container default mount root). For that workspace, the first available source wins:
+When `hostname` is empty, the hook derives the name at container start. For the container working directory (`PWD`, when it is an absolute path other than `/`), it walks upward through ancestor directories—stopping at the workspace mount root (`/workspace` or the enclosing `/workspaces/<name>`) and never inspecting `/`—and reads the top-level `name` from the nearest directory containing a devcontainer definition. In that directory `.devcontainer/devcontainer.json` takes precedence over `.devcontainer.json`. The definition does not need to mention `local-ssh-registry` or enable any Feature, so a project config in a mounted project root names containers whose working directory is a subdirectory of that root. A Feature such as `rex` can depend on this Feature and rely on the normal enclosing devcontainer `name`.
 
-1. The top-level `name` in `.devcontainer/devcontainer.json` or `.devcontainer.json` when exactly one applicable definition enables this Feature.
-2. For a workspace containing independent repositories, the `name` from an immediate child's devcontainer definition when exactly one child definition enables this Feature.
-3. The `origin` URL basename when the workspace is a git work tree.
-4. For a workspace that only contains repositories: a single child's `origin` name or directory name; multiple children's sorted directory names joined with `-`.
-5. The `name` field from `package.json`, `pyproject.toml` (`[project]`), or `Cargo.toml` (`[package]`).
-6. The workspace directory name, for a `/workspaces` child only.
-7. The runtime container hostname.
+If the nearest definition has no usable top-level `name`, it is still authoritative: the hook does not continue upward to an outer ancestor's definition and falls through to non-devcontainer metadata instead. Sibling and immediate-child devcontainer definitions are never scanned for names.
+
+When no enclosing definition names the working directory, the hook uses this fallback order:
+
+1. Non-devcontainer metadata for the working directory: the `origin` URL basename when it is a git work tree; when it is not a git work tree, immediate child repositories (a single child's `origin` name or directory name, or multiple children's sorted directory names joined with `-`); then the `name` field from `package.json`, `pyproject.toml` (`[project]`), or `Cargo.toml` (`[package]`).
+2. For `/workspace`, then for the single entry under `/workspaces` (the dev container default mount root): the top-level `name` from a devcontainer definition directly in that directory (skipped if an unnamed enclosing definition was already authoritative), then the same non-devcontainer metadata. Ancestors and children of these candidates are not scanned. Only the `/workspaces` child may fall back to its directory name.
+3. The runtime container hostname.
 
 The result is lowercased and reduced to a DNS label: characters outside `a-z0-9` become `-`, leading and trailing `-` are removed, and the name is capped at 63 characters. A numeric-only derived name is prefixed with `target-`, and derived `localhost` becomes `target-localhost`, so it satisfies the proxy and watcher rules. The hook logs the name it registers, so the first start shows the value to use as the network alias.
 

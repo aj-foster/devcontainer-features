@@ -1,19 +1,27 @@
 {
   "id": "rex",
-  "version": "1.0.0",
-  "name": "Rex (local HTTP + project agent integration)",
-  "description": "Installs Rex, starts a personal server on container loopback port 7297, and configures supported agents in the project at each container start.",
+  "version": "1.1.0",
+  "name": "Rex (SSH + project agent integration)",
+  "description": "Installs Rex, starts its default personal server for SSH access, registers the container with a local SSH routing proxy, and configures supported agents in the project at each container start.",
   "documentationURL": "https://github.com/aj-foster/devcontainer-features/tree/main/src/rex",
-  "keywords": ["rex", "superlogical", "terminal", "agents"],
+  "keywords": ["rex", "superlogical", "terminal", "agents", "ssh"],
   "options": {
     "channel": {
       "type": "string",
       "enum": ["stable", "preview", "snapshot"],
       "default": "stable",
       "description": "Rex release channel to install."
+    },
+    "hostname": {
+      "type": "string",
+      "default": "",
+      "description": "SSH routing alias and proxy registration name. Empty lets local-ssh-registry derive it from the enclosing devcontainer name or workspace. Must match the Docker network alias the proxy uses; use a lowercase DNS-style name with at least one letter (not localhost or a bare IPv4 address)."
     }
   },
   "postStartCommand": "/usr/local/share/rex-devcontainer/start.sh",
+  "dependsOn": {
+    "ghcr.io/aj-foster/devcontainer-features/local-ssh-registry:0.1": {}
+  },
   "installsAfter": [
     "ghcr.io/devcontainers/features/common-utils",
     "ghcr.io/aj-foster/devcontainer-features/agent-home",

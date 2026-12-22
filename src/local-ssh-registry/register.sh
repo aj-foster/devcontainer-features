@@ -104,45 +104,215 @@ git_read() {
   git -c "safe.directory=${_gr_path}" -C "$_gr_path" "$@"
 }
 
-# Read the display name from a single devcontainer definition that enables this
-# Feature. Multiple matching definitions are ambiguous: the runtime metadata does
-# not identify which file produced this container, so the caller must fall back.
-# The conservative parser accepts JSONC layout without requiring jq or Node.
-unique_devcontainer_name() {
-  _udn_count=0
-  _udn_config=""
-  for _udn_candidate do
-    [ -f "$_udn_candidate" ] || continue
-    grep -q 'local-ssh-registry' "$_udn_candidate" 2>/dev/null || continue
-    _udn_count=$((_udn_count + 1))
-    _udn_config="$_udn_candidate"
-  done
-  [ "$_udn_count" -eq 1 ] || return 1
-
-  _udn_name=$(sed -n \
-    -e 's/^[[:space:]]*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
-    -e 's/^{[[:space:]]*"name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
-    "$_udn_config" | head -n 1)
-  [ -n "$_udn_name" ] || return 1
-  printf '%s\n' "$_udn_name"
+# Print the preferred devcontainer definition path in a single directory.
+# `.devcontainer/devcontainer.json` wins over a sibling `.devcontainer.json`.
+devcontainer_config_in_dir() {
+  _dcd_dir="${1%/}"
+  [ -n "$_dcd_dir" ] || _dcd_dir="/"
+  if [ -f "${_dcd_dir}/.devcontainer/devcontainer.json" ]; then
+    printf '%s\n' "${_dcd_dir}/.devcontainer/devcontainer.json"
+    return 0
+  fi
+  if [ -f "${_dcd_dir}/.devcontainer.json" ]; then
+    printf '%s\n' "${_dcd_dir}/.devcontainer.json"
+    return 0
+  fi
+  return 1
 }
 
-# Print the repository name for a workspace directory, or fail when the
-# directory carries no usable metadata. A devcontainer.json name is preferred
-# when exactly one applicable definition can be identified. Subsequent sources
-# mirror paperclip-agent: the git origin of the workspace itself, then its
-# immediate child repositories, then package metadata. The directory basename
-# is deliberately not used here; the caller decides which workspace paths may
+# Extract a top-level string "name" from a JSONC devcontainer definition. The
+# parser tracks strings, escapes, // and /* */ comments, and brace/bracket
+# depth so comments and nested "name" fields are ignored, and tolerates JSONC
+# trailing commas. It needs only POSIX awk.
+devcontainer_config_name() {
+  _dcn_config="$1"
+  [ -f "$_dcn_config" ] || return 1
+  _dcn_name=$(awk '
+    {
+      line = $0
+      n = length(line)
+      for (i = 1; i <= n; i++) {
+        c = substr(line, i, 1)
+        nextc = (i < n) ? substr(line, i + 1, 1) : ""
+
+        if (block_comment) {
+          if (block_star && c == "/") {
+            block_comment = 0
+            block_star = 0
+          } else if (c == "*") {
+            block_star = 1
+          } else {
+            block_star = 0
+          }
+          continue
+        }
+        if (line_comment) continue
+
+        if (in_string) {
+          if (escape) {
+            escape = 0
+            if (c == "\"" || c == "\\" || c == "/") {
+              strbuf = strbuf c
+            } else if (c == "n" || c == "r" || c == "t" || c == "b" || c == "f") {
+              strbuf = strbuf " "
+            } else {
+              strbuf = strbuf c
+            }
+            continue
+          }
+          if (c == "\\") {
+            escape = 1
+            continue
+          }
+          if (c == "\"") {
+            in_string = 0
+            if (capture_name) {
+              if (strbuf ~ /[^ \t\r\n]/) {
+                print strbuf
+                found = 1
+                exit 0
+              }
+              exit 1
+            }
+            if (depth == 1) {
+              pending_string = 1
+              pending_token = strbuf
+            }
+            strbuf = ""
+            continue
+          }
+          strbuf = strbuf c
+          continue
+        }
+
+        if (c == "/" && nextc == "/") {
+          line_comment = 1
+          break
+        }
+        if (c == "/" && nextc == "*") {
+          block_comment = 1
+          block_star = 0
+          i++
+          continue
+        }
+        if (c == " " || c == "\t" || c == "\r") continue
+
+        if (pending_string) {
+          if (c == ":") {
+            if (depth == 1 && pending_token == "name") {
+              expect_name_value = 1
+            }
+            pending_string = 0
+            pending_token = ""
+            continue
+          }
+          pending_string = 0
+          pending_token = ""
+        }
+
+        if (expect_name_value) {
+          if (c == "\"") {
+            in_string = 1
+            escape = 0
+            capture_name = 1
+            strbuf = ""
+            expect_name_value = 0
+            continue
+          }
+          expect_name_value = 0
+        }
+
+        if (c == "\"") {
+          in_string = 1
+          escape = 0
+          capture_name = 0
+          strbuf = ""
+          continue
+        }
+        if (c == "{" || c == "[") {
+          depth++
+          continue
+        }
+        if (c == "}" || c == "]") {
+          if (depth > 0) depth--
+          continue
+        }
+      }
+      line_comment = 0
+    }
+    END {
+      if (found) exit 0
+      exit 1
+    }
+  ' "$_dcn_config" 2>/dev/null) || return 1
+  [ -n "$_dcn_name" ] || return 1
+  printf '%s\n' "$_dcn_name"
+}
+
+# Walk upward from a starting directory and return the top-level name from the
+# nearest directory containing a devcontainer definition. The optional stop
+# directory is the highest directory inspected (inclusive), keeping the scan
+# inside a workspace mount root; "/" itself is never inspected. A definition
+# with no usable top-level name is authoritative: return 2 instead of looking
+# in an outer ancestor, so the caller can fall through to non-devcontainer
+# metadata. Return 1 when no enclosing definition was found.
+enclosing_devcontainer_name() {
+  _edn_dir="${1%/}"
+  [ -n "$_edn_dir" ] || _edn_dir="/"
+  _edn_stop="${2:-}"
+  if [ -n "$_edn_stop" ]; then
+    _edn_stop="${_edn_stop%/}"
+    [ -n "$_edn_stop" ] || _edn_stop="/"
+  else
+    _edn_stop="/"
+  fi
+
+  while [ "$_edn_dir" != "/" ]; do
+    if _edn_config=$(devcontainer_config_in_dir "$_edn_dir"); then
+      if _edn_name=$(devcontainer_config_name "$_edn_config"); then
+        printf '%s\n' "$_edn_name"
+        return 0
+      fi
+      return 2
+    fi
+    [ "$_edn_dir" = "$_edn_stop" ] && return 1
+    _edn_parent=$(dirname "$_edn_dir" 2>/dev/null || true)
+    if [ -z "$_edn_parent" ] || [ "$_edn_parent" = "$_edn_dir" ]; then
+      return 1
+    fi
+    _edn_dir="$_edn_parent"
+  done
+  return 1
+}
+
+# Bound the ancestor scan for a working directory at the workspace mount root.
+# Do not walk above /workspace or /workspaces/<child> into unrelated
+# system-level directories. Other locations scan up to, but not including, /.
+workspace_scan_boundary() {
+  case "$1" in
+    /workspace | /workspace/*)
+      printf '%s\n' /workspace
+      ;;
+    /workspaces/*)
+      _wsb_rest=${1#/workspaces/}
+      _wsb_child=${_wsb_rest%%/*}
+      if [ -n "$_wsb_child" ]; then
+        printf '%s\n' "/workspaces/${_wsb_child}"
+      fi
+      ;;
+  esac
+}
+
+# Print non-devcontainer metadata for a workspace directory, or fail when the
+# directory carries no usable metadata. Devcontainer definitions are resolved
+# separately by enclosing_devcontainer_name so only an ancestor definition can
+# name the container; child definitions are never consulted. Sources mirror
+# paperclip-agent: the git origin of the workspace itself, then its immediate
+# child repositories, then package metadata. The directory basename is
+# deliberately not used here; the caller decides which workspace paths may
 # fall back to it.
 derive_workspace_name() {
   _dw_workspace="$1"
-
-  if _dw_name=$(unique_devcontainer_name \
-    "${_dw_workspace}/.devcontainer/devcontainer.json" \
-    "${_dw_workspace}/.devcontainer.json"); then
-    printf '%s\n' "$_dw_name"
-    return 0
-  fi
 
   if command -v git >/dev/null 2>&1; then
     if git_read "$_dw_workspace" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -159,21 +329,6 @@ derive_workspace_name() {
         fi
       fi
     else
-      # A workspace can contain independent repositories, each with its own
-      # devcontainer definition. If exactly one enables this Feature, its name
-      # identifies this target; otherwise retain the combined-repository name.
-      set --
-      for _dw_child in "$_dw_workspace"/*; do
-        [ -d "$_dw_child" ] || continue
-        for _dw_config in "${_dw_child}/.devcontainer/devcontainer.json" "${_dw_child}/.devcontainer.json"; do
-          [ -f "$_dw_config" ] && set -- "$@" "$_dw_config"
-        done
-      done
-      if _dw_name=$(unique_devcontainer_name "$@"); then
-        printf '%s\n' "$_dw_name"
-        return 0
-      fi
-
       # Use the immediate child repositories: one child uses its origin name
       # (or its directory name without an origin); multiple children use their
       # sorted directory names joined with '-'. Nested repositories are not
@@ -267,21 +422,55 @@ derive_workspace_name() {
 # default mount root). Only a /workspaces child may fall back to its directory
 # name: /workspace is a generic mount point, and an arbitrary image working
 # directory is not necessarily a project, so neither supplies a basename.
+#
+# For the working directory, the nearest enclosing devcontainer definition in
+# an ancestor directory (up to its workspace mount root) names the target even
+# if that definition does not mention this Feature. A definition without a
+# usable top-level name is authoritative and suppresses devcontainer lookups in
+# outer candidates, then non-devcontainer metadata is used. If the working
+# directory has no enclosing definition, /workspace and the single /workspaces
+# child may still supply their own directly contained definition, matching the
+# workspace candidate fallback order.
 derive_default_hostname() {
   _dh_name=""
   _dh_fallback=""
+  _dh_devcontainer_decided=0
 
-  for _dh_workspace in "${PWD:-}" /workspace; do
-    case "$_dh_workspace" in
-      /?*) ;;
-      *) continue ;;
-    esac
-    [ -d "$_dh_workspace" ] || continue
-    if _dh_name=$(derive_workspace_name "$_dh_workspace"); then
+  case "${PWD:-}" in
+    /?*)
+      if [ -d "$PWD" ]; then
+        _dh_pwd="${PWD%/}"
+        _dh_boundary=$(workspace_scan_boundary "$_dh_pwd")
+        if _dh_name=$(enclosing_devcontainer_name "$_dh_pwd" "$_dh_boundary"); then
+          printf '%s\n' "$_dh_name"
+          return 0
+        else
+          _dh_status=$?
+          [ "$_dh_status" -eq 2 ] && _dh_devcontainer_decided=1
+        fi
+        if _dh_name=$(derive_workspace_name "$PWD"); then
+          printf '%s\n' "$_dh_name"
+          return 0
+        fi
+      fi
+      ;;
+  esac
+
+  if [ -d /workspace ]; then
+    if [ "$_dh_devcontainer_decided" -eq 0 ]; then
+      if _dh_name=$(enclosing_devcontainer_name /workspace /workspace); then
+        printf '%s\n' "$_dh_name"
+        return 0
+      else
+        _dh_status=$?
+        [ "$_dh_status" -eq 2 ] && _dh_devcontainer_decided=1
+      fi
+    fi
+    if _dh_name=$(derive_workspace_name /workspace); then
       printf '%s\n' "$_dh_name"
       return 0
     fi
-  done
+  fi
 
   _dh_count=0
   _dh_only=""
@@ -291,6 +480,15 @@ derive_default_hostname() {
     _dh_only="$_dh_child"
   done
   if [ "$_dh_count" -eq 1 ]; then
+    if [ "$_dh_devcontainer_decided" -eq 0 ]; then
+      if _dh_name=$(enclosing_devcontainer_name "$_dh_only" "$_dh_only"); then
+        printf '%s\n' "$_dh_name"
+        return 0
+      else
+        _dh_status=$?
+        [ "$_dh_status" -eq 2 ] && _dh_devcontainer_decided=1
+      fi
+    fi
     if _dh_name=$(derive_workspace_name "$_dh_only"); then
       printf '%s\n' "$_dh_name"
       return 0
@@ -311,9 +509,9 @@ resolve_target_name() {
     target_name="$(cat "$HOSTNAME_FILE" 2>/dev/null || true)"
   fi
   if [ -z "$target_name" ]; then
-    # No configured name: prefer the devcontainer definition's display name,
-    # then derive a stable one from the workspace. Fall back to the container
-    # hostname when metadata is missing or ambiguous.
+    # No configured name: prefer the nearest enclosing devcontainer
+    # definition's display name, then derive a stable one from the workspace.
+    # Fall back to the container hostname when metadata is missing.
     target_name=$(slugify "$(derive_default_hostname)")
     [ -n "$target_name" ] || target_name=$(slugify "$(hostname 2>/dev/null || true)")
     [ -n "$target_name" ] || target_name="target"

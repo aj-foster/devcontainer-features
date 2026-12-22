@@ -116,19 +116,20 @@ Bootstraps [Bun](https://bun.sh) if it is missing; no Node Feature required. Tog
 
 ### `rex`
 
-Installs [Rex](https://www.superlogical.com/rex/docs/) and starts a single-user personal server on the container's loopback interface at `127.0.0.1:7297`. At each start it also runs `rex skill setup --project` so supported agents get Rex's skill and hook in the workspace. VS Code forwards port `7297` to the host, where the Rex app connects over anonymous HTTP without SSH.
+Installs [Rex](https://www.superlogical.com/rex/docs/), registers the dev container through [`local-ssh-registry`](#local-ssh-registry), and starts Rex's default per-user personal server for SSH access. At each start it also runs `rex skill setup --project` so supported agents get Rex's skill and hook in the workspace. No port forward or anonymous HTTP listener is used.
 
 ```jsonc
 {
     "image": "mcr.microsoft.com/devcontainers/base:debian",
     "features": {
-        "ghcr.io/aj-foster/devcontainer-features/rex:1": {}
-    },
-    "forwardPorts": [7297]
+        "ghcr.io/aj-foster/devcontainer-features/rex:1": {
+            "hostname": "devbox-a"
+        }
+    }
 }
 ```
 
-Then add `http://localhost:7297` in Rex's **Add Remote Host…**. The `forwardPorts` entry is required and cannot come from a Feature, so Rex is not included in the `defaultFeatures` example above. Anonymous HTTP gives full command execution to anyone who can reach the forwarded port; keep it on localhost. `remoteUser` must be non-root. See [src/rex](./src/rex) for project agent setup, the lifecycle contract, and security details.
+Run `devcontainer-ssh/install.sh` and `devcontainer-ssh/network-watcher.sh` on the host first, and add your client public key to the proxy allowlist. Omit `hostname` to derive the routing alias from the nearest enclosing devcontainer definition's `name` or workspace metadata; if set, it must match the target's network alias. In Rex's **Add Remote Host…**, connect to `ssh://devbox-a@localhost:2222` (using your proxy's host port and routing alias). The URL username is the routing alias, not the container's Linux user. See [src/rex](./src/rex) for host prerequisites, project agent setup, and lifecycle details.
 
 ### `local-ssh`
 
@@ -149,7 +150,7 @@ See [src/local-ssh](./src/local-ssh) for options, lifecycle behavior, companion 
 
 ### `local-ssh-registry`
 
-Registers a `local-ssh` target with a local SSH routing proxy through a host bind-mounted registry. This Feature also mounts only the proxy's upstream public key and synchronizes a dedicated target `AuthorizedKeysFile`, so no manual key-copy step or build-time public key is required. `local-ssh` remains responsible for the SSH server. When `hostname` is unset, it prefers the `name` from a unique registry-enabled devcontainer definition in the mounted workspace, then derives a stable name from repository or package metadata so the registration can match a project-named network alias.
+Registers a `local-ssh` target with a local SSH routing proxy through a host bind-mounted registry. This Feature also mounts only the proxy's upstream public key and synchronizes a dedicated target `AuthorizedKeysFile`, so no manual key-copy step or build-time public key is required. `local-ssh` remains responsible for the SSH server. When `hostname` is unset, it walks ancestors of the working directory to the nearest enclosing devcontainer definition and uses its top-level `name`, regardless of which Features that definition enables. If no enclosing definition names the target, it derives a stable name from repository or package metadata so the registration can match a project-named network alias.
 
 ```jsonc
 {

@@ -1,6 +1,6 @@
 {
   "id": "local-ssh-registry",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "name": "Local SSH registry (proxy registration)",
   "description": "Registers a local-ssh target with a local SSH routing proxy and trusts the proxy's upstream public key through host mounts.",
   "documentationURL": "https://github.com/aj-foster/devcontainer-features/tree/main/src/local-ssh-registry",
@@ -14,7 +14,7 @@
     "hostname": {
       "type": "string",
       "default": "",
-      "description": "Name used for the registration file and therefore the SSH login name. Empty prefers the name from a unique devcontainer definition that enables this Feature, then derives a name from the mounted workspace (git origin, package metadata, directory name, then container hostname). Must match the DNS name the proxy uses, such as the Docker network alias."
+      "description": "Name used for the registration file and therefore the SSH login name. Empty prefers the top-level name from the nearest enclosing devcontainer definition, then derives a name from the mounted workspace (git origin, package metadata, directory name, then container hostname). Must match the DNS name the proxy uses, such as the Docker network alias."
     }
   },
   "mounts": [

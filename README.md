@@ -116,7 +116,7 @@ Bootstraps [Bun](https://bun.sh) if it is missing; no Node Feature required. Tog
 
 ### `rex`
 
-Installs [Rex](https://www.superlogical.com/rex/docs/), registers the dev container through [`local-ssh-registry`](#local-ssh-registry), and starts Rex's default per-user personal server for SSH access. At each start it also runs `rex skill setup --project` so supported agents get Rex's skill and hook in the workspace. No port forward or anonymous HTTP listener is used.
+Installs [Rex](https://www.superlogical.com/rex/docs/), registers the dev container through [`local-ssh-registry`](#local-ssh-registry), and starts Rex's default per-user personal server for SSH access. It does not install Rex's agent skill or hooks into the workspace. No port forward or anonymous HTTP listener is used.
 
 ```jsonc
 {
@@ -129,7 +129,7 @@ Installs [Rex](https://www.superlogical.com/rex/docs/), registers the dev contai
 }
 ```
 
-Run `devcontainer-ssh/install.sh` and `devcontainer-ssh/network-watcher.sh` on the host first, and add your client public key to the proxy allowlist. Omit `hostname` to derive the routing alias from the nearest enclosing devcontainer definition's `name` or workspace metadata; if set, it must match the target's network alias. In Rex's **Add Remote Host…**, connect to `ssh://devbox-a@localhost:2222` (using your proxy's host port and routing alias). The URL username is the routing alias, not the container's Linux user. See [src/rex](./src/rex) for host prerequisites, project agent setup, and lifecycle details.
+Run `devcontainer-ssh/install.sh` and `devcontainer-ssh/network-watcher.sh` on the host first, and add your client public key to the proxy allowlist. Omit `hostname` to derive the routing alias from the nearest enclosing devcontainer definition's `name` or workspace metadata; if set, it must match the target's network alias. In Rex's **Add Remote Host…**, connect to `ssh://devbox-a@localhost:2222` (using your proxy's host port and routing alias). The URL username is the routing alias, not the container's Linux user. See [src/rex](./src/rex) for host prerequisites, agent integration, and lifecycle details.
 
 ### `local-ssh`
 

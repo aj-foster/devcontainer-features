@@ -2,7 +2,7 @@
 
 Installs [Rex](https://www.superlogical.com/rex/docs/) and prepares a local devcontainer as a single-user Rex target over SSH. Rex's personal server uses its default per-user Unix socket transport through [`local-ssh`](../local-ssh) and [`local-ssh-registry`](../local-ssh-registry), so no HTTP listener or `forwardPorts` entry is needed.
 
-At every container start the Feature also runs `rex skill setup --project` in the workspace, giving supported agents Rex's skill and session-start hook without modifying host agent configuration.
+The Feature does not install Rex's agent skill or hooks into workspaces. Manage agent integration yourself, for example by placing Rex's skill under the host's `~/.agents/skills`. That directory is bind-mounted by [`agent-home`](../agent-home), so the skill is available in every container without writing files into the repository.
 
 ## What it does
 
@@ -10,7 +10,6 @@ At every container start the Feature also runs `rex skill setup --project` in th
 - Adds `/usr/bin/rex` as a symlink to `/usr/local/bin/rex` when `/usr/bin/rex` is absent, so noninteractive SSH sessions with a minimal `PATH` resolve `rex`. An unrelated existing path is left untouched with a warning. Rex also looks in `~/.local/bin`.
 - Depends on `ghcr.io/aj-foster/devcontainer-features/local-ssh-registry:0.1`, which transitively installs `local-ssh:0.1`. Those dependencies own sshd, proxy registration, and target trust for the proxy's upstream public key.
 - Starts the personal server with `rex server start` using Rex's default per-user Unix socket. No listener flags are passed.
-- Runs `rex skill setup --project` in the workspace at every start. Project setup is idempotent and leaves foreign skills named `rex` alone.
 - Rejects `remoteUser: root`, because Rex runs with the personal server identity and local-ssh needs a non-root account.
 
 ## Usage
@@ -84,22 +83,14 @@ The `postStartCommand` runs `/usr/local/share/rex-devcontainer/start.sh` as the 
 
 1. Refuses to run as root and exits nonfatally.
 2. Runs `rex server start` without listener flags. This does nothing if a server is already running and never stops an existing server, because `rex server stop` ends every session.
-3. Runs `rex skill setup --project` with `REX_AUTOSTART=0`, preventing a setup failure from creating a server separately from the startup above.
 
 All startup steps are nonfatal. Personal state lives under `~/.local/state/rex`; configuration lives under `~/.config/rex`. Neither path is host-mounted by this Feature.
 
 ## Agent integration
 
-`rex skill setup --project` writes project-scoped files rather than account-level files. With the current Rex release and Claude Code, that means:
+The Feature does not run `rex skill setup`, neither project-scoped nor account-level. Project-scoped setup writes `.claude/skills/rex/SKILL.md` and `.claude/settings.local.json` into every workspace, while account-level setup writes into `$HOME`, which [`agent-home`](../agent-home) bind-mounts from the host, so it would edit the host's agent configuration.
 
-```text
-.claude/skills/rex/SKILL.md
-.claude/settings.local.json
-```
-
-The hook only runs when a Claude Code session starts, calls `rex`, and ends with `|| true`, so it does not block sessions started outside Rex. Claude Code still requires the workspace folder to be trusted before it runs hooks. Setup is safe to rerun and updates files Rex previously generated.
-
-This distinction matters with [`agent-home`](../agent-home): `agent-home` bind-mounts the host's `~/.claude`, `~/.codex`, and `~/.agents` into the container. Account-level `rex skill setup` would therefore edit the host's agent configuration through those mounts. `--project` avoids that by writing into the bind-mounted workspace instead. Review the generated `.claude` files before committing them; `.claude/settings.local.json` is intended to stay local.
+To make Rex's skill available to agents without touching repositories, copy it into the host's `~/.agents/skills/rex/SKILL.md`. `agent-home` mounts `~/.agents` into the container, and agents that read shared skills from there will find it in every workspace. The session-start hook is not installed by the Feature; add it to your account-level agent configuration if you want it.
 
 ## Security
 
@@ -159,7 +150,7 @@ rex hosts add devbox-a ssh://devbox-a@localhost:2222
 rex -S devbox-a ls
 ```
 
-Confirm that a new terminal appears in the container. The registration's `username` should be the `local-ssh` account from `/etc/local-ssh/config`, not necessarily the alias or `vscode`. In a git workspace, confirm the project agent files exist and that no `~/.claude` or `~/.codex` files changed through `agent-home`.
+Confirm that a new terminal appears in the container. The registration's `username` should be the `local-ssh` account from `/etc/local-ssh/config`, not necessarily the alias or `vscode`. In a git workspace, confirm that no `.claude` files were created and that no `~/.claude` or `~/.codex` files changed through `agent-home`.
 
 ## Maintenance
 
@@ -167,6 +158,5 @@ The tarball installer contract was verified **2026-12-04** against stable Rex **
 
 1. **Tarball install contract.** `install.sh --tarball --channel NAME` installs only `/usr/local/bin/rex`, verifies the archive checksum, and needs no init system. The installer URL is `https://pkgs.superlogical.com/rex/install.sh`.
 2. **Default socket and PATH discovery.** Rex's personal server uses a per-user Unix socket by default and needs no listener flags. An SSH connection discovers and autostarts that server when `rex` is on the noninteractive `PATH` or in `~/.local/bin`. Keep the `/usr/bin/rex` fallback symlink unless Rex's discovery or the base PATH guarantees change; never clobber an unrelated path.
-3. **Project setup contract.** `rex skill setup --project` writes inside the current workspace and not to account-level directories. Its generated hook tolerates a missing Rex process. If project setup starts writing to `$HOME`, stop using it automatically with `agent-home` mounts.
-4. **Lifecycle contract.** The Feature's `postStartCommand` runs as the remote user from the workspace folder. `rex server start` is a no-op when a server exists; the script never stops an existing server because `rex server stop` ends every session. Project setup runs with `REX_AUTOSTART=0`.
-5. **SSH registry contract.** The Feature depends on `local-ssh-registry:0.1` (which depends on `local-ssh:0.1`). The registry mounts `~/.local-ssh` at `/etc/sshpiper` and `upstream_ed25519.pub` at `/etc/local-ssh-registry/upstream_ed25519.pub`, writes `/etc/sshpiper/hosts/<alias>.json`, and resolves the upstream Linux user and port from `/etc/local-ssh/config`. An explicit `hostname` option is validated with the registry's rules and written to `/etc/local-ssh-registry/hostname` after dependency installation; an empty option must preserve the registry's file and derivation.
+3. **Lifecycle contract.** The Feature's `postStartCommand` runs as the remote user. `rex server start` is a no-op when a server exists; the script never stops an existing server because `rex server stop` ends every session. Do not add `rex skill setup` to the Feature without accounting for project file writes and `agent-home`'s host bind mounts.
+4. **SSH registry contract.** The Feature depends on `local-ssh-registry:0.1` (which depends on `local-ssh:0.1`). The registry mounts `~/.local-ssh` at `/etc/sshpiper` and `upstream_ed25519.pub` at `/etc/local-ssh-registry/upstream_ed25519.pub`, writes `/etc/sshpiper/hosts/<alias>.json`, and resolves the upstream Linux user and port from `/etc/local-ssh/config`. An explicit `hostname` option is validated with the registry's rules and written to `/etc/local-ssh-registry/hostname` after dependency installation; an empty option must preserve the registry's file and derivation.

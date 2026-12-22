@@ -27,19 +27,4 @@ else
   log "could not start the personal server: ${output}"
 fi
 
-if ! [ -d "$PWD" ]; then
-  log "workspace ${PWD} is unavailable; skipping project agent setup"
-  exit 0
-fi
-
-# --project writes skills/hooks into the workspace, not the account-level
-# directories that agent-home bind-mounts from the host. REX_AUTOSTART=0 keeps a
-# setup failure from creating a server separately from the startup above.
-log "configuring detected agents for project ${PWD}"
-if output="$(cd "$PWD" && REX_AUTOSTART=0 "$REX_BIN" skill setup --project 2>&1)"; then
-  printf '%s\n' "$output" >&2
-else
-  log "project agent setup failed: ${output}"
-fi
-
 exit 0

@@ -40,7 +40,7 @@ Prefer key authentication. A password in `devcontainer.json` is visible to every
 ## Lifecycle
 
 - `install.sh` installs `openssh-server`, creates or reuses the account, generates host keys, writes and validates `/etc/ssh/sshd_config.local-ssh`, and persists the resolved account and port under `/etc/local-ssh`.
-- The Feature entrypoint starts sshd at every container start. It uses passwordless `sudo` when run as a non-root container user.
+- The Feature entrypoint starts sshd at every container start. It uses passwordless `sudo` when run as a non-root container user and waits up to five seconds for the daemon pidfile, avoiding a daemonization race that could otherwise invoke companion hooks with `down` while sshd is listening.
 - Startup errors are logged without preventing the container command from running. After startup, the entrypoint executes the original container command.
 - Repeated starts reuse the running sshd identified by `/run/sshd-local-ssh.pid`.
 

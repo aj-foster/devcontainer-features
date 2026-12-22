@@ -75,11 +75,21 @@ start_sshd() {
     log "failed to start sshd"
     return 1
   fi
-  if ! sshd_running; then
-    log "sshd exited during startup or did not write ${PIDFILE}"
-    return 1
-  fi
-  log "started sshd on port ${LOCAL_SSH_PORT}"
+  # OpenSSH's parent can exit just before the daemon writes its pidfile.
+  # Allow a short bounded grace period instead of reporting a false failure
+  # and running companion hooks with "down" while sshd is actually listening.
+  wait_count=0
+  while [ "$wait_count" -lt 50 ]; do
+    if sshd_running; then
+      log "started sshd on port ${LOCAL_SSH_PORT}"
+      return 0
+    fi
+    sleep 0.1
+    wait_count=$((wait_count + 1))
+  done
+
+  log "sshd exited during startup or did not write ${PIDFILE}"
+  return 1
 }
 
 run_hooks() {

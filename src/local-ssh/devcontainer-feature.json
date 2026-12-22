@@ -1,6 +1,6 @@
 {
   "id": "local-ssh",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "name": "Local SSH target (sshd)",
   "description": "Runs a hardened OpenSSH server in the dev container for the configured non-root user, with optional password and public-key authentication.",
   "documentationURL": "https://github.com/aj-foster/devcontainer-features/tree/main/src/local-ssh",
